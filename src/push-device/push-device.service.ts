@@ -1,12 +1,56 @@
-import { BadRequestException, Injectable } from '@nestjs/common';
+import { BadRequestException, Injectable, Logger, OnModuleInit } from '@nestjs/common';
+import { DataSource } from 'typeorm';
 import { CreatePushDeviceDto } from './dto/create-push-device.dto';
 import { UpdatePushDeviceDto } from './dto/update-push-device.dto';
 import { PushDevice } from './entities/push-device.entity';
 import { PushDeviceRepository } from './push-device.repository';
 
 @Injectable()
-export class PushDeviceService {
-  constructor(private readonly pushDeviceRepository: PushDeviceRepository) {}
+export class PushDeviceService implements OnModuleInit {
+  private readonly logger = new Logger(PushDeviceService.name);
+
+  constructor(
+    private readonly pushDeviceRepository: PushDeviceRepository,
+    private readonly dataSource: DataSource,
+  ) {}
+
+  /**
+   * push_devices keeps only the LAST account of each phone (the token row moves to whoever logs in).
+   * push_device_owners keeps every account ever seen on each phone, so the referral tournament can tell
+   * that several accounts come from the same phone. Created here because production runs without synchronize.
+   */
+  async onModuleInit() {
+    try {
+      await this.dataSource.query(`
+        CREATE TABLE IF NOT EXISTS push_device_owners (
+          token text NOT NULL,
+          user_id integer NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+          first_seen timestamp NOT NULL DEFAULT now(),
+          last_seen timestamp NOT NULL DEFAULT now(),
+          PRIMARY KEY (token, user_id)
+        )`);
+      await this.dataSource.query(`CREATE INDEX IF NOT EXISTS idx_push_device_owners_user ON push_device_owners (user_id)`);
+      await this.dataSource.query(`
+        INSERT INTO push_device_owners (token, user_id, first_seen, last_seen)
+        SELECT token, user_id, created_at, updated_at FROM push_devices
+        ON CONFLICT DO NOTHING`);
+    } catch (error) {
+      this.logger.error(`push_device_owners setup failed: ${error instanceof Error ? error.message : String(error)}`);
+    }
+  }
+
+  /** Remembers that this account used this phone. Never blocks the registration. */
+  private async rememberOwner(token: string, userId: number) {
+    try {
+      await this.dataSource.query(
+        `INSERT INTO push_device_owners (token, user_id) VALUES ($1, $2)
+         ON CONFLICT (token, user_id) DO UPDATE SET last_seen = now()`,
+        [token, userId],
+      );
+    } catch (error) {
+      this.logger.warn(`push_device_owners insert failed: ${error instanceof Error ? error.message : String(error)}`);
+    }
+  }
 
   findActiveTokensForUsers(): Promise<string[]> {
     return this.pushDeviceRepository.findActiveTokensForUsers();
@@ -24,6 +68,7 @@ export class PushDeviceService {
       throw new BadRequestException('Le token push est requis');
     }
 
+    await this.rememberOwner(payload.token as string, userId);
     const existingDevice = await this.pushDeviceRepository.findByToken(payload.token as string);
 
     if (existingDevice) {
@@ -57,6 +102,7 @@ export class PushDeviceService {
       throw new BadRequestException('Plateforme invalide. Valeurs acceptées: android, ios');
     }
 
+    await this.rememberOwner(payload.token, userId);
     const device = await this.pushDeviceRepository.findByToken(payload.token);
 
     if (device) {

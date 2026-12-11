@@ -1,6 +1,7 @@
 import { Test } from '@nestjs/testing';
 import { PushDeviceService } from './push-device.service';
 import { PushDeviceRepository } from './push-device.repository';
+import { DataSource } from 'typeorm';
 
 describe('PushDeviceService', () => {
   it('should register and find devices for a user', async () => {
@@ -19,6 +20,7 @@ describe('PushDeviceService', () => {
           provide: PushDeviceRepository,
           useValue: repo,
         },
+        { provide: DataSource, useValue: { query: jest.fn(async () => []) } },
         {
           provide: 'UTILISATEUR_SERVICE',
           useValue: {

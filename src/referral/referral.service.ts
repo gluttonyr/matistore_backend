@@ -47,12 +47,45 @@ type RoundRules = Pick<ReferralRound, 'startAt' | 'endAt' | 'depositsRequired' |
 // A deposit's moment: when it was validated (older rows may lack it).
 const DEPOSIT_AT = 'COALESCE(t."dateValidation", t.updated_at)';
 
+const BLOCKED_CACHE_MS = 60_000;
+
+/**
+ * Anti fake-account rule: a filleul never counts when he shares, with his parrain or with an account
+ * that used it before him:
+ * - a Mobile Money number (last 8 digits) from a validated transaction,
+ * - a bookmaker account ID (1xBet…) from a validated transaction,
+ * - a phone (push token history, Android/iOS app only).
+ * The first account to use a number / ID / phone keeps it; every later account on it does not count.
+ */
+const BLOCKED_FILLEULS_SQL = `
+  WITH ids AS (
+    SELECT t.user_id, 'tel:' || right(regexp_replace(t."numeroTelephone", '[^0-9]', '', 'g'), 8) AS k,
+           COALESCE(t."dateValidation", t.created_at) AS at
+    FROM transactions t
+    WHERE t.statut = 'VALIDEE' AND length(regexp_replace(COALESCE(t."numeroTelephone", ''), '[^0-9]', '', 'g')) >= 8
+    UNION ALL
+    SELECT t.user_id, 'bet:' || t.bookmaker || ':' || btrim(t."compteDestinataire"),
+           COALESCE(t."dateValidation", t.created_at)
+    FROM transactions t
+    WHERE t.statut = 'VALIDEE' AND btrim(COALESCE(t."compteDestinataire", '')) <> ''
+    UNION ALL
+    SELECT o.user_id, 'dev:' || o.token, o.first_seen FROM push_device_owners o
+  ), owner AS (
+    SELECT DISTINCT ON (k) k, user_id FROM ids ORDER BY k, at, user_id
+  )
+  SELECT DISTINCT i.user_id AS "userId"
+  FROM ids i
+  JOIN referral_profiles rp ON rp.user_id = i.user_id AND rp.parrain_id IS NOT NULL
+  WHERE EXISTS (SELECT 1 FROM owner o WHERE o.k = i.k AND o.user_id <> i.user_id)
+     OR EXISTS (SELECT 1 FROM ids p WHERE p.k = i.k AND p.user_id = rp.parrain_id)`;
+
 @Injectable()
 export class ReferralService implements OnModuleInit, OnModuleDestroy {
   private readonly logger = new Logger(ReferralService.name);
   private timer?: ReturnType<typeof setInterval>;
   private ticking = false;
   private rankingCache = new Map<number, { at: number; rows: RankingRow[] }>();
+  private blockedCache?: { at: number; ids: number[] };
 
   constructor(
     @InjectRepository(ReferralProfile) private readonly profiles: Repository<ReferralProfile>,
@@ -178,11 +211,13 @@ export class ReferralService implements OnModuleInit, OnModuleDestroy {
    * A filleul counts for his CURRENT parrain once he has made `depositsRequired` validated deposits
    * of at least `minAmount` during the round, counting only deposits made since he chose that parrain.
    * Changing parrain therefore takes the referral away from the old one at once.
+   * Filleuls caught by the anti fake-account rule (blockedFilleuls) never count.
    * Ties: whoever reached the score first.
    */
   async computeRanking(round: RoundRules & { id?: number }, limit = MAX_RANKING_ROWS): Promise<RankingRow[]> {
     const cached = round.id ? this.rankingCache.get(round.id) : undefined;
     if (cached && Date.now() - cached.at < RANKING_CACHE_MS) return cached.rows.slice(0, limit);
+    const blocked = await this.blockedFilleuls();
     const rows: any[] = await this.dataSource.query(
       `WITH dep AS (
          SELECT t.user_id AS filleul_id, rp.parrain_id, ${DEPOSIT_AT} AS at,
@@ -191,6 +226,7 @@ export class ReferralService implements OnModuleInit, OnModuleDestroy {
          JOIN referral_profiles rp ON rp.user_id = t.user_id
          WHERE t.type = 'DEPOT' AND t.statut = 'VALIDEE' AND t.montant >= $1
            AND rp.parrain_id IS NOT NULL AND rp.parrain_id <> rp.user_id
+           AND NOT (t.user_id = ANY($5::int[]))
            AND ${DEPOSIT_AT} >= GREATEST($2::timestamp, rp.parrain_since)
            AND ${DEPOSIT_AT} < $3::timestamp
        ), q AS (
@@ -204,7 +240,7 @@ export class ReferralService implements OnModuleInit, OnModuleDestroy {
        GROUP BY q.parrain_id, u."trackingId", u.prenom, u.nom, u.image
        ORDER BY validated DESC, "reachedAt" ASC, q.parrain_id ASC
        LIMIT ${MAX_RANKING_ROWS}`,
-      [round.minAmount, round.startAt, round.endAt, round.depositsRequired],
+      [round.minAmount, round.startAt, round.endAt, round.depositsRequired, blocked],
     );
     const mapped: RankingRow[] = rows.map((r) => ({
       userId: Number(r.userId),
@@ -217,6 +253,21 @@ export class ReferralService implements OnModuleInit, OnModuleDestroy {
     }));
     if (round.id) this.rankingCache.set(round.id, { at: Date.now(), rows: mapped });
     return mapped.slice(0, limit);
+  }
+
+  /** Users ids of filleuls that never count (see BLOCKED_FILLEULS_SQL). Cached one minute. */
+  async blockedFilleuls(): Promise<number[]> {
+    if (this.blockedCache && Date.now() - this.blockedCache.at < BLOCKED_CACHE_MS) return this.blockedCache.ids;
+    try {
+      const rows: any[] = await this.dataSource.query(BLOCKED_FILLEULS_SQL);
+      const ids = rows.map((r) => Number(r.userId));
+      this.blockedCache = { at: Date.now(), ids };
+      return ids;
+    } catch (error) {
+      // Never break the tournament: keep the last known list (or none) and log loudly.
+      this.logger.error(`Anti fake-account rule failed: ${error instanceof Error ? error.message : String(error)}`);
+      return this.blockedCache?.ids ?? [];
+    }
   }
 
   // ───────────────────────── Client ─────────────────────────
@@ -242,7 +293,7 @@ export class ReferralService implements OnModuleInit, OnModuleDestroy {
       ? await this.dataSource.getRepository(User).findOne({ where: { id: profile.parrainId }, select: { id: true, prenom: true, nom: true, image: true } })
       : null;
     const filleuls: any[] = await this.dataSource.query(
-      `SELECT u."trackingId" AS "trackingId", u.prenom, u.nom, u.image, rp.parrain_since AS "since",
+      `SELECT rp.user_id AS "userId", u."trackingId" AS "trackingId", u.prenom, u.nom, u.image, rp.parrain_since AS "since",
               ${round
                 ? `(SELECT COUNT(*) FROM transactions t WHERE t.user_id = rp.user_id AND t.type = 'DEPOT' AND t.statut = 'VALIDEE'
                     AND t.montant >= $2 AND ${DEPOSIT_AT} >= GREATEST($3::timestamp, rp.parrain_since) AND ${DEPOSIT_AT} < $4::timestamp)::int`
@@ -254,12 +305,14 @@ export class ReferralService implements OnModuleInit, OnModuleDestroy {
       round ? [userId, round.minAmount, round.startAt, round.endAt] : [userId],
     );
     const required = round?.depositsRequired ?? Infinity;
+    // A blocked filleul just shows as "not validated", without the reason (it would teach how to get around it).
+    const blocked = new Set(filleuls.length ? await this.blockedFilleuls() : []);
     const list = filleuls.map((f) => ({
       trackingId: f.trackingId,
       name: `${f.prenom ?? ''} ${f.nom ?? ''}`.trim(),
       image: f.image ?? null,
       since: f.since,
-      validated: Number(f.deposits) >= required,
+      validated: Number(f.deposits) >= required && !blocked.has(Number(f.userId)),
     }));
     return {
       code: profile.code ?? null,
@@ -509,11 +562,12 @@ export class ReferralService implements OnModuleInit, OnModuleDestroy {
          FROM transactions t JOIN referral_profiles rp ON rp.user_id = t.user_id
          WHERE t.type = 'DEPOT' AND t.statut = 'VALIDEE' AND t.montant >= $1
            AND rp.parrain_id IS NOT NULL
+           AND NOT (t.user_id = ANY($5::int[]))
            AND ${DEPOSIT_AT} >= GREATEST($2::timestamp, rp.parrain_since) AND ${DEPOSIT_AT} < $3::timestamp
        )
        SELECT to_char(date_trunc('day', at), 'YYYY-MM-DD') AS day, COUNT(*)::int AS validated
        FROM dep WHERE n = $4 GROUP BY 1 ORDER BY 1`,
-      [round.minAmount, round.startAt, round.endAt, round.depositsRequired],
+      [round.minAmount, round.startAt, round.endAt, round.depositsRequired, await this.blockedFilleuls()],
     );
     return {
       round: { number: round.number, startAt: round.startAt, endAt: round.endAt },
