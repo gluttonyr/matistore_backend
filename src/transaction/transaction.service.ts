@@ -213,7 +213,7 @@ export class TransactionService implements OnModuleInit, OnModuleDestroy {
 
   async setDepositsClosed(adminId: number, closed: boolean) {
     await this.assertAdmin(adminId);
-    await this.captureAvailability.setDepositsClosed(closed);
+    await this.captureAvailability.setDepositsClosed(closed, adminId);
     this.logger.warn(JSON.stringify({ event: 'deposits.closed.changed', adminId, closed }));
     return this.captureAvailability.getStatus();
   }
@@ -232,7 +232,12 @@ export class TransactionService implements OnModuleInit, OnModuleDestroy {
 
   async setCaptureManualOverride(adminId: number, enabled: boolean) {
     await this.assertAdmin(adminId);
-    return this.captureAvailability.setManualOverride(enabled);
+    return this.captureAvailability.setManualOverride(enabled, adminId);
+  }
+
+  async listCaptureEvents(adminId: number, limit?: number) {
+    await this.assertAdmin(adminId);
+    return this.captureAvailability.listEvents(limit);
   }
 
   async resolveCaptureReconciliation(id: string, adminId: number, dto: ResolveCaptureReconciliationDto) {

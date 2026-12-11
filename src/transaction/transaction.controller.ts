@@ -98,6 +98,14 @@ export class TransactionController {
     };
   }
 
+  // Journal: every capture outage, manual closing and forced opening, latest first.
+  @Get('capture/events')
+  async captureEvents(@Req() req: any, @Query('limit') limit?: string): Promise<ApiResponse> {
+    this.assertAdmin(req);
+    const data = await this.service.listCaptureEvents(Number(req.user.userId), Number.parseInt(limit ?? '50', 10) || 50);
+    return { data, message: 'Journal de la capture', status: 200 };
+  }
+
   @Post('capture/heartbeat')
   async captureHeartbeat(@Body() body: AdminCaptureHeartbeatDto, @Req() req: any): Promise<ApiResponse> {
     this.assertAdmin(req);
