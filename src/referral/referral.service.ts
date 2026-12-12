@@ -70,14 +70,19 @@ const BLOCKED_FILLEULS_SQL = `
     WHERE t.statut = 'VALIDEE' AND btrim(COALESCE(t."compteDestinataire", '')) <> ''
     UNION ALL
     SELECT o.user_id, 'dev:' || o.token, o.first_seen FROM push_device_owners o
+  ), keys AS (
+    SELECT k, user_id, MIN(at) AS at FROM ids GROUP BY k, user_id
   ), owner AS (
-    SELECT DISTINCT ON (k) k, user_id FROM ids ORDER BY k, at, user_id
+    SELECT DISTINCT ON (k) k, user_id AS owner_id FROM keys ORDER BY k, at, user_id
   )
-  SELECT DISTINCT i.user_id AS "userId"
-  FROM ids i
-  JOIN referral_profiles rp ON rp.user_id = i.user_id AND rp.parrain_id IS NOT NULL
-  WHERE EXISTS (SELECT 1 FROM owner o WHERE o.k = i.k AND o.user_id <> i.user_id)
-     OR EXISTS (SELECT 1 FROM ids p WHERE p.k = i.k AND p.user_id = rp.parrain_id)`;
+  -- Plain joins only (no OR between correlated EXISTS): the planner hashes them, so the cost
+  -- stays linear in the number of transactions instead of quadratic.
+  SELECT DISTINCT f.user_id AS "userId"
+  FROM keys f
+  JOIN referral_profiles rp ON rp.user_id = f.user_id AND rp.parrain_id IS NOT NULL
+  JOIN owner o ON o.k = f.k
+  LEFT JOIN keys p ON p.k = f.k AND p.user_id = rp.parrain_id
+  WHERE o.owner_id <> f.user_id OR p.user_id IS NOT NULL`;
 
 @Injectable()
 export class ReferralService implements OnModuleInit, OnModuleDestroy {
@@ -86,6 +91,7 @@ export class ReferralService implements OnModuleInit, OnModuleDestroy {
   private ticking = false;
   private rankingCache = new Map<number, { at: number; rows: RankingRow[] }>();
   private blockedCache?: { at: number; ids: number[] };
+  private blockedRefresh?: Promise<number[]>;
 
   constructor(
     @InjectRepository(ReferralProfile) private readonly profiles: Repository<ReferralProfile>,
@@ -255,18 +261,35 @@ export class ReferralService implements OnModuleInit, OnModuleDestroy {
     return mapped.slice(0, limit);
   }
 
-  /** Users ids of filleuls that never count (see BLOCKED_FILLEULS_SQL). Cached one minute. */
+  /**
+   * Users ids of filleuls that never count (see BLOCKED_FILLEULS_SQL). Cached one minute.
+   * Only one query runs at a time, and once a list exists callers never wait for a refresh:
+   * they get the last list while the new one is computed in the background.
+   */
   async blockedFilleuls(): Promise<number[]> {
-    if (this.blockedCache && Date.now() - this.blockedCache.at < BLOCKED_CACHE_MS) return this.blockedCache.ids;
+    const cache = this.blockedCache;
+    if (cache && Date.now() - cache.at < BLOCKED_CACHE_MS) return cache.ids;
+    const refresh = (this.blockedRefresh ??= this.refreshBlockedFilleuls());
+    return cache ? cache.ids : refresh;
+  }
+
+  private async refreshBlockedFilleuls(): Promise<number[]> {
+    const started = Date.now();
     try {
       const rows: any[] = await this.dataSource.query(BLOCKED_FILLEULS_SQL);
       const ids = rows.map((r) => Number(r.userId));
       this.blockedCache = { at: Date.now(), ids };
+      const ms = Date.now() - started;
+      if (ms > 2_000) this.logger.warn(`Anti fake-account rule took ${ms} ms`);
       return ids;
     } catch (error) {
       // Never break the tournament: keep the last known list (or none) and log loudly.
       this.logger.error(`Anti fake-account rule failed: ${error instanceof Error ? error.message : String(error)}`);
-      return this.blockedCache?.ids ?? [];
+      // Retry in a minute, not on every request.
+      this.blockedCache = { at: Date.now(), ids: this.blockedCache?.ids ?? [] };
+      return this.blockedCache.ids;
+    } finally {
+      this.blockedRefresh = undefined;
     }
   }
 
