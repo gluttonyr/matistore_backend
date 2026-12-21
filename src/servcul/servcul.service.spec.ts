@@ -24,6 +24,22 @@ describe('ServculService', () => {
     fetchSpy.mockRestore();
   });
 
+  it('prefers the keys typed by the super admin, then falls back to the .env per key', async () => {
+    const secrets = {
+      get: jest.fn((bookmaker: string, field: string) =>
+        bookmaker === '1XBET' ? ({ HASH: 'db-hash', CASHIER_PASS: 'db-pass' } as Record<string, string>)[field] : undefined),
+    };
+    const withSecrets = new ServculService(new ConfigService(values), secrets as any);
+    await withSecrets.addPlayerDeposit(76, { lng: 'ru', summa: 100 });
+
+    const [url, request] = fetchSpy.mock.calls[0] as [string, RequestInit];
+    const body = JSON.parse(String(request.body));
+    expect(url).toBe('https://partners.servcul.com/CashdeskBotAPI/Deposit/76/Add');
+    expect(body.cashdeskId).toBe(77);
+    expect(body.confirm).toBe(md5('76:db-hash'));
+    expect(secrets.get).toHaveBeenCalledWith('1XBET', 'CASHIER_PASS');
+  });
+
   it('sends a signed player deposit using backend cashier configuration', async () => {
     await service.addPlayerDeposit(76, { lng: 'ru', summa: 100 });
 

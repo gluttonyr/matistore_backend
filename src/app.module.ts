@@ -47,6 +47,7 @@ import { SmsCaptureDeviceToken } from './sms-capture/entities/sms-capture-device
 import { SmsCaptureModule } from './sms-capture/sms-capture.module';
 import { ReferralModule } from './referral/referral.module';
 import { CouponModule } from './coupon/coupon.module';
+import { SuperAdminModule } from './super-admin/super-admin.module';
 import { Coupon } from './coupon/coupon.entity';
 import { ReferralProfile, ReferralRound, ReferralSettings, ReferralWinner } from './referral/entities/referral.entities';
 
@@ -122,6 +123,7 @@ import { ReferralProfile, ReferralRound, ReferralSettings, ReferralWinner } from
     SmsCaptureModule,
     ReferralModule,
     CouponModule,
+    SuperAdminModule,
   ],
   controllers: [AppController],
   providers: [AppService],

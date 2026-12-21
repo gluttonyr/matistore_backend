@@ -18,6 +18,7 @@ import { AdminCaptureDevice } from './entities/admin-capture-device.entity';
 import { AdminCaptureState } from './entities/admin-capture-state.entity';
 import { AdminCaptureAvailabilityService } from './admin-capture-availability.service';
 import { ParametreModule } from '../parametre/parametre.module';
+import { ChannelSwitchModule } from '../super-admin/switches/channel-switch.module';
 
 @Module({
   imports: [
@@ -32,6 +33,7 @@ import { ParametreModule } from '../parametre/parametre.module';
     BookmakerModule,
     AppNotificationModule,
     ParametreModule,
+    ChannelSwitchModule,
   ],
   providers: [TransactionService, TransactionRepository, TransactionMapper, AdminCaptureAvailabilityService],
   controllers: [TransactionController],

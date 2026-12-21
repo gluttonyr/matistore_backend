@@ -14,6 +14,7 @@ import { ServculService } from '../servcul/servcul.service';
 import { BookmakerService } from '../bookmaker/bookmaker.service';
 import { AppNotificationService } from '../app-notification/app-notification.service';
 import { AdminCaptureAvailabilityService } from './admin-capture-availability.service';
+import { ChannelSwitchService } from '../super-admin/switches/channel-switch.service';
 
 describe('TransactionService automatic deposit verification', () => {
   let moduleRef: TestingModule;
@@ -142,6 +143,7 @@ describe('TransactionService automatic deposit verification', () => {
           setManualOverride: jest.fn(),
           withdrawalsClosed: jest.fn().mockResolvedValue(false),
         } },
+        { provide: ChannelSwitchService, useValue: { assertOpen: jest.fn().mockResolvedValue(undefined) } },
       ],
     }).compile();
     service = moduleRef.get(TransactionService);
@@ -722,8 +724,9 @@ describe('TransactionService automatic deposit verification', () => {
     await service.timeoutStaleTransactions();
 
     const cutoff: Date = repository.findStaleReconciliation.mock.calls[0][0];
-    expect(before - cutoff.getTime()).toBeGreaterThanOrEqual(25 * 60 * 60 * 1000);
-    expect(before - cutoff.getTime()).toBeLessThan(25 * 60 * 60 * 1000 + 5_000);
+    // cutoff = (now inside the call) - 25 h, and that "now" is at or after `before`.
+    expect(before - cutoff.getTime()).toBeLessThanOrEqual(25 * 60 * 60 * 1000);
+    expect(before - cutoff.getTime()).toBeGreaterThan(25 * 60 * 60 * 1000 - 5_000);
     expect(repository.rejectStaleReconciliation).toHaveBeenCalledWith('deposit-1', cutoff, expect.stringContaining('réclamation'));
     expect(moduleRef.get(MessageService).create).not.toHaveBeenCalled();
     expect(moduleRef.get(MessageGateway).emitTransactionStatusChanged).not.toHaveBeenCalled();

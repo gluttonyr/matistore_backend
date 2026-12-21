@@ -22,6 +22,7 @@ import { PushDeviceService } from '../push-device/push-device.service';
 import { PushNotificationService } from '../notifications/push-notification.service';
 import { UtilisateurService } from '../utilisateur/utilisateur.service';
 import { OperateurService } from '../operateur/operateur.service';
+import { ChannelSwitchService } from '../super-admin/switches/channel-switch.service';
 import { Operateur } from '../operateur/entities/operateur.entity';
 import { ServculService } from '../servcul/servcul.service';
 import { BookmakerService } from '../bookmaker/bookmaker.service';
@@ -70,6 +71,7 @@ export class TransactionService implements OnModuleInit, OnModuleDestroy {
     private readonly bookmakerService: BookmakerService,
     private readonly appNotificationService: AppNotificationService,
     private readonly captureAvailability: AdminCaptureAvailabilityService,
+    private readonly channelSwitches: ChannelSwitchService,
   ) {}
 
   onModuleInit() {
@@ -109,6 +111,15 @@ export class TransactionService implements OnModuleInit, OnModuleDestroy {
     }
     // Apps installed before the bookmaker choice send none: requireActive() then picks 1XBET.
     const bookmaker = await this.bookmakerService.requireActive(payload.bookmaker);
+    // Super admin switches: checked before any call to the bookmaker's API.
+    await this.channelSwitches.assertOpen(payload.type, 'BOOKMAKER', bookmaker.code, bookmaker.nom);
+    const operateur = payload.operateur
+      ? await this.operateurService.findByNom(payload.operateur)
+      : null;
+    if (payload.operateur && (!operateur || !operateur.active)) {
+      throw new BadRequestException('Opérateur introuvable ou inactif');
+    }
+    if (operateur) await this.channelSwitches.assertOpen(payload.type, 'OPERATEUR', operateur.nom, operateur.nom);
     const accountId = payload.compteDestinataire?.trim();
     if (!accountId || !/^\d+$/.test(accountId)) {
       throw new BadRequestException(`Un ID ${bookmaker.nom} numérique est requis`);
@@ -121,12 +132,6 @@ export class TransactionService implements OnModuleInit, OnModuleDestroy {
     if (!player) throw new BadRequestException(`ID ${bookmaker.nom} introuvable`);
     const transactionDiscussion = await this.discussionService.getDepotRetraitDiscussion(userId);
 
-    const operateur = payload.operateur
-      ? await this.operateurService.findByNom(payload.operateur)
-      : null;
-    if (payload.operateur && (!operateur || !operateur.active)) {
-      throw new BadRequestException('Opérateur introuvable ou inactif');
-    }
     const transactionData = this.repository.create({
       ...payload,
       montant: payload.montant ?? 0,

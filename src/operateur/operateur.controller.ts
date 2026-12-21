@@ -6,17 +6,29 @@ import { ApiResponse } from '../common/api-response.interface';
 import { AuthGuard } from '@nestjs/passport';
 import { AdminGuard } from '../auth/admin.guard';
 import { OperateurMapper } from './mappers/operateur.mapper';
+import { ChannelSwitchService } from '../super-admin/switches/channel-switch.service';
 
 @Controller('operateurs')
 @UseGuards(AuthGuard('jwt'))
 export class OperateurController {
-  constructor(private readonly operateurService: OperateurService,private readonly operateurMapper: OperateurMapper) {}
+  constructor(
+    private readonly operateurService: OperateurService,
+    private readonly operateurMapper: OperateurMapper,
+    private readonly switches: ChannelSwitchService,
+  ) {}
 
   @Get()
   async findAll(): Promise<ApiResponse> {
     const operateurs = await this.operateurService.findAll();
     const responseOperateurs = await this.operateurMapper.toResponseList(operateurs);
-    return { data: responseOperateurs, message: 'Liste des opérateurs', status: 200 };
+    // Super admin switches (no row = open).
+    const flags = await this.switches.flags('OPERATEUR');
+    const data = responseOperateurs.map((o: any) => ({
+      ...o,
+      depotActif: flags.get(o.nom)?.depot ?? true,
+      retraitActif: flags.get(o.nom)?.retrait ?? true,
+    }));
+    return { data, message: 'Liste des opérateurs', status: 200 };
   }
 
   @Get(':id')

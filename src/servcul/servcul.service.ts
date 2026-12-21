@@ -2,12 +2,14 @@ import {
   BadGatewayException,
   Injectable,
   Logger,
+  Optional,
   ServiceUnavailableException,
 } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { createHash } from 'node:crypto';
 import { AddPlayerDepositDto } from './dto/add-player-deposit.dto';
 import { DEFAULT_BOOKMAKER } from '../bookmaker/bookmaker.constants';
+import { BookmakerSecretsService, SecretField } from '../super-admin/secrets/bookmaker-secrets.service';
 
 /**
  * 1XBET and MELBET expose the same cash-desk API (same routes, same signatures): only the keys and the
@@ -47,7 +49,10 @@ export class ServculService {
   private readonly logger = new Logger(ServculService.name);
   private readonly defaultBaseUrl = 'https://partners.servcul.com/CashdeskBotAPI';
 
-  constructor(private readonly config: ConfigService) {}
+  constructor(
+    private readonly config: ConfigService,
+    @Optional() private readonly secrets?: BookmakerSecretsService,
+  ) {}
 
   async addPlayerDeposit(
     userId: number,
@@ -215,7 +220,9 @@ export class ServculService {
   private getConfig(bookmakerCode: string): ServculConfig {
     const bookmaker = (bookmakerCode.trim() || DEFAULT_BOOKMAKER).toUpperCase();
     const prefix = ENV_PREFIX[bookmaker] ?? bookmaker.replace(/[^A-Z0-9]/g, '_');
-    const read = (name: string) => this.config.get<string>(`${prefix}_${name}`)?.trim();
+    // Keys typed by the super admin (encrypted in the database) win over the .env.
+    const read = (name: SecretField) =>
+      this.secrets?.get(bookmaker, name)?.trim() || this.config.get<string>(`${prefix}_${name}`)?.trim();
     const hash = read('HASH');
     const cashierPass = read('CASHIER_PASS');
     const cashdeskId = read('CASHDESK_ID');
