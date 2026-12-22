@@ -1,4 +1,6 @@
-import { BadRequestException, Injectable, Logger, NotFoundException, OnModuleInit } from '@nestjs/common';
+import {
+  BadRequestException, Injectable, Logger, NotFoundException, OnModuleInit, ServiceUnavailableException,
+} from '@nestjs/common';
 import * as bcrypt from 'bcryptjs';
 import { ConfigService } from '@nestjs/config';
 import { DataSource } from 'typeorm';
@@ -10,6 +12,7 @@ import {
   SECRET_LABELS,
 } from './secrets/bookmaker-secrets.service';
 import { DEFAULT_BOOKMAKER } from '../bookmaker/bookmaker.constants';
+import { ServculService } from '../servcul/servcul.service';
 import { User } from '../utilisateur/entities/user.entity';
 import { UserRole } from '../utilisateur/enums/user-role.enum';
 
@@ -19,6 +22,7 @@ const ENV_PREFIX: Record<string, string> = { '1XBET': 'SERVCUL', MELBET: 'MELBET
 const AUDIT_LABELS: Record<string, string> = {
   SWITCH: 'Interrupteur modifié',
   CREDENTIALS: 'Identifiants API modifiés',
+  CREDENTIALS_REFUSED: 'Identifiants refusés par le bookmaker',
 };
 
 const MAX_DAYS = 366;
@@ -43,6 +47,7 @@ export class SuperAdminService implements OnModuleInit {
     private readonly config: ConfigService,
     private readonly switches: ChannelSwitchService,
     private readonly secrets: BookmakerSecretsService,
+    private readonly servcul: ServculService,
   ) {}
 
   async onModuleInit() {
@@ -242,8 +247,33 @@ export class SuperAdminService implements OnModuleInit {
     }
     if (!Object.keys(values).length) throw new BadRequestException('Aucun identifiant saisi');
 
+    // Checked with the bookmaker first: keys it refuses are never saved, so deposits keep working.
+    let check: Awaited<ReturnType<ServculService['checkCredentials']>>;
+    try {
+      check = await this.servcul.checkCredentials(bookmaker, values);
+    } catch (error) {
+      if (error instanceof ServiceUnavailableException) {
+        throw new BadRequestException(
+          `La configuration technique de ${nom} n’est pas terminée : prévenez l’équipe MatiStore. Rien n’a été enregistré.`,
+        );
+      }
+      throw error;
+    }
+    const typed = (Object.keys(values) as OwnerField[]).map((f) => SECRET_LABELS[f]).join(', ');
+    if (check === 'REFUSED') {
+      await this.audit(adminId, 'CREDENTIALS_REFUSED', `Bookmaker ${nom}`, typed);
+      throw new BadRequestException(
+        `${nom} a refusé ces identifiants. Vérifiez l’ID de caisse et le mot de passe : rien n’a été enregistré.`,
+      );
+    }
+    if (check === 'UNREACHABLE') {
+      throw new ServiceUnavailableException(
+        `Impossible de joindre ${nom} pour vérifier les identifiants. Rien n’a été enregistré : réessayez dans quelques minutes.`,
+      );
+    }
+
     const changed = await this.secrets.set(bookmaker, values, adminId);
-    await this.audit(adminId, 'CREDENTIALS', `Bookmaker ${nom}`, changed.map((f) => SECRET_LABELS[f]).join(', '));
+    await this.audit(adminId, 'CREDENTIALS', `Bookmaker ${nom}`, `${changed.map((f) => SECRET_LABELS[f]).join(', ')} (vérifiés auprès du bookmaker)`);
     return { changed };
   }
 

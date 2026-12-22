@@ -121,6 +121,32 @@ describe('ServculService', () => {
     expect(logged).not.toContain('sensitive-upstream-code');
     loggerSpy.mockRestore();
   });
+  describe('checkCredentials', () => {
+    it('signs with the values just typed and says REFUSED on 401', async () => {
+      fetchSpy.mockResolvedValueOnce(new Response('{}', { status: 401 }));
+      const result = await service.checkCredentials('1XBET', { CASHIER_PASS: 'new-pass' });
+
+      const [url, request] = fetchSpy.mock.calls[0] as [string, RequestInit];
+      const headers = request.headers as Record<string, string>;
+      const partOne = sha256('hash=fhd.ncbf9hf2ythr&userid=1&cashdeskid=77');
+      const partTwo = md5('userid=1&cashierpass=new-pass&hash=fhd.ncbf9hf2ythr');
+      expect(url).toContain('https://partners.servcul.com/CashdeskBotAPI/Users/1?');
+      expect(headers.sign).toBe(sha256(`${partOne}${partTwo}`));
+      expect(result).toBe('REFUSED');
+    });
+
+    it('says ACCEPTED when the bookmaker only does not know the player', async () => {
+      fetchSpy.mockResolvedValueOnce(new Response('', { status: 404 }));
+      await expect(service.checkCredentials('1XBET', { CASHIER_PASS: 'x' })).resolves.toBe('ACCEPTED');
+    });
+
+    it('says UNREACHABLE when the bookmaker does not answer or fails', async () => {
+      fetchSpy.mockRejectedValueOnce(new Error('timeout'));
+      await expect(service.checkCredentials('1XBET', {})).resolves.toBe('UNREACHABLE');
+      fetchSpy.mockResolvedValueOnce(new Response('', { status: 502 }));
+      await expect(service.checkCredentials('1XBET', {})).resolves.toBe('UNREACHABLE');
+    });
+  });
 });
 
 function sha256(value: string): string {

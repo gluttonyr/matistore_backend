@@ -36,6 +36,12 @@ export interface ServculPayoutDto {
   code: string;
 }
 
+/** Answer of the bookmaker when asked to check cash desk keys. */
+export type CredentialsCheck = 'ACCEPTED' | 'REFUSED' | 'UNREACHABLE';
+
+/** Player number used only to check keys: the bookmaker checks the signature before looking for the player. */
+const CHECK_USER_ID = 1;
+
 type ServculConfig = {
   bookmaker: string;
   baseUrl: string;
@@ -128,6 +134,47 @@ export class ServculService {
     return normalized;
   }
 
+  /**
+   * Asks the bookmaker whether these keys are valid, without saving anything: a player lookup signed with them.
+   * 401 / 403 = refused; any other answer (even "player not found") = accepted; no answer or 5xx = unreachable.
+   * `override` = the values just typed; the missing ones come from the usual place (super admin, then .env).
+   */
+  async checkCredentials(
+    bookmaker: string,
+    override: Partial<Record<'CASHDESK_ID' | 'CASHIER_PASS', string>>,
+  ): Promise<CredentialsCheck> {
+    const config = this.getConfig(bookmaker, override);
+    const { path, sign } = this.playerLookup(config, CHECK_USER_ID);
+    const timeout = Number(this.config.get<string>('SERVCUL_API_TIMEOUT_MS') || 15_000);
+    let status: number;
+    try {
+      const response = await fetch(`${config.baseUrl}/${path}`, {
+        method: 'GET',
+        headers: { Accept: 'application/json', sign },
+        signal: AbortSignal.timeout(timeout),
+      });
+      status = response.status;
+      await response.text().catch(() => undefined);
+    } catch (error) {
+      this.logger.error(JSON.stringify({
+        event: 'servcul.credentials.check.network-error',
+        bookmaker: config.bookmaker,
+        errorName: error instanceof Error ? error.name : typeof error,
+      }));
+      return 'UNREACHABLE';
+    }
+    const result: CredentialsCheck =
+      status === 401 || status === 403 ? 'REFUSED' : status >= 500 ? 'UNREACHABLE' : 'ACCEPTED';
+    this.logger.log(JSON.stringify({
+      event: 'servcul.credentials.check',
+      bookmaker: config.bookmaker,
+      cashdeskId: config.cashdeskId,
+      status,
+      result,
+    }));
+    return result;
+  }
+
   async findPlayer(userId: number, bookmaker: string = DEFAULT_BOOKMAKER): Promise<ServculPlayer | null> {
     const config = this.getConfig(bookmaker);
     this.logger.log(JSON.stringify({
@@ -137,19 +184,9 @@ export class ServculService {
       cashdeskId: config.cashdeskId,
       endpoint: this.diagnosticEndpoint(config, `Users/${userId}`),
     }));
-    const signaturePartOne = this.sha256(
-      `hash=${config.hash}&userid=${userId}&cashdeskid=${config.cashdeskId}`,
-    );
-    const signaturePartTwo = this.md5(
-      `userid=${userId}&cashierpass=${config.cashierPass}&hash=${config.hash}`,
-    );
-    const sign = this.sha256(`${signaturePartOne}${signaturePartTwo}`);
-    const query = new URLSearchParams({
-      confirm: this.confirm(userId, config.hash),
-      cashdeskId: config.cashdeskId,
-    });
+    const { path, sign } = this.playerLookup(config, userId);
 
-    const player = await this.request(config, `Users/${userId}?${query}`, {
+    const player = await this.request(config, path, {
       method: 'GET',
       headers: { sign },
     }, true, 'player.lookup');
@@ -217,12 +254,29 @@ export class ServculService {
     };
   }
 
-  private getConfig(bookmakerCode: string): ServculConfig {
+  /** Signed request to look a player up (also used to check keys). */
+  private playerLookup(config: ServculConfig, userId: number): { path: string; sign: string } {
+    const signaturePartOne = this.sha256(
+      `hash=${config.hash}&userid=${userId}&cashdeskid=${config.cashdeskId}`,
+    );
+    const signaturePartTwo = this.md5(
+      `userid=${userId}&cashierpass=${config.cashierPass}&hash=${config.hash}`,
+    );
+    const query = new URLSearchParams({
+      confirm: this.confirm(userId, config.hash),
+      cashdeskId: config.cashdeskId,
+    });
+    return { path: `Users/${userId}?${query}`, sign: this.sha256(`${signaturePartOne}${signaturePartTwo}`) };
+  }
+
+  private getConfig(bookmakerCode: string, override: Partial<Record<SecretField, string>> = {}): ServculConfig {
     const bookmaker = (bookmakerCode.trim() || DEFAULT_BOOKMAKER).toUpperCase();
     const prefix = ENV_PREFIX[bookmaker] ?? bookmaker.replace(/[^A-Z0-9]/g, '_');
     // Keys typed by the super admin (encrypted in the database) win over the .env.
     const read = (name: SecretField) =>
-      this.secrets?.get(bookmaker, name)?.trim() || this.config.get<string>(`${prefix}_${name}`)?.trim();
+      override[name]?.trim()
+      || this.secrets?.get(bookmaker, name)?.trim()
+      || this.config.get<string>(`${prefix}_${name}`)?.trim();
     const hash = read('HASH');
     const cashierPass = read('CASHIER_PASS');
     const cashdeskId = read('CASHDESK_ID');
