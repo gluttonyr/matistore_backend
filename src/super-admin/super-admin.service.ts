@@ -5,9 +5,9 @@ import { DataSource } from 'typeorm';
 import { ChannelFlags, ChannelKind, ChannelSwitchService } from './switches/channel-switch.service';
 import {
   BookmakerSecretsService,
-  SECRET_FIELDS,
+  OWNER_FIELDS,
+  OwnerField,
   SECRET_LABELS,
-  SecretField,
 } from './secrets/bookmaker-secrets.service';
 import { DEFAULT_BOOKMAKER } from '../bookmaker/bookmaker.constants';
 import { User } from '../utilisateur/entities/user.entity';
@@ -179,13 +179,17 @@ export class SuperAdminService implements OnModuleInit {
 
   // ───────────────────────── API credentials ─────────────────────────
 
-  /** For each bookmaker and key: set here, only in the .env, or missing. Never the values. */
+  /**
+   * For each bookmaker: the two keys the super admin types (set here, only in the .env, or missing; never the
+   * values), and whether the team's part (hash and API address, .env only) is ready.
+   */
   async listCredentials() {
     const [bookmakers, status]: [any[], Awaited<ReturnType<BookmakerSecretsService['status']>>] = await Promise.all([
       this.dataSource.query(`SELECT code, nom, image_url AS "imageUrl" FROM bookmakers ORDER BY ordre, nom`),
       this.secrets.status(),
     ]);
     const byKey = new Map(status.map((s) => [`${s.bookmaker}:${s.field}`, s]));
+    const inEnv = (prefix: string, field: string) => !!this.config.get<string>(`${prefix}_${field}`)?.trim();
     return {
       keyConfigured: this.secrets.keyConfigured(),
       bookmakers: bookmakers.map((b) => {
@@ -194,14 +198,15 @@ export class SuperAdminService implements OnModuleInit {
           code: b.code,
           nom: b.nom,
           imageUrl: b.imageUrl ?? null,
-          fields: SECRET_FIELDS.map((field) => {
+          // The team's part: hash and API address in the .env (1XBET has a known default address).
+          technicalReady:
+            inEnv(prefix, 'HASH') && (inEnv(prefix, 'API_BASE_URL') || b.code === DEFAULT_BOOKMAKER),
+          fields: OWNER_FIELDS.map((field) => {
             const saved = byKey.get(`${b.code}:${field}`);
-            const inEnv = !!this.config.get<string>(`${prefix}_${field}`)?.trim();
-            const builtIn = field === 'API_BASE_URL' && b.code === DEFAULT_BOOKMAKER;
             return {
               field,
               label: SECRET_LABELS[field],
-              source: saved ? 'SUPER_ADMIN' : inEnv ? 'ENV' : builtIn ? 'DEFAUT' : 'AUCUN',
+              source: saved ? 'SUPER_ADMIN' : inEnv(prefix, field) ? 'ENV' : 'AUCUN',
               updatedAt: saved?.updatedAt ?? null,
               updatedBy: saved?.updatedBy ?? null,
             };
@@ -214,15 +219,16 @@ export class SuperAdminService implements OnModuleInit {
   async setCredentials(adminId: number, code: string, body: Record<string, unknown>) {
     const bookmaker = code.toUpperCase();
     const nom = await this.channelName('BOOKMAKER', bookmaker);
+    // The hash and the API address are the team's, in the .env: refused here rather than silently ignored.
+    for (const key of ['HASH', 'hash', 'API_BASE_URL', 'apiBaseUrl']) {
+      if (body?.[key] != null && body[key] !== '') {
+        throw new BadRequestException('Le hash et l’adresse de l’API sont configurés par l’équipe MatiStore.');
+      }
+    }
     // Accept both the .env names (CASHIER_PASS) and camelCase (cashierPass).
-    const camel: Record<SecretField, string> = {
-      HASH: 'hash',
-      CASHIER_PASS: 'cashierPass',
-      CASHDESK_ID: 'cashdeskId',
-      API_BASE_URL: 'apiBaseUrl',
-    };
-    const values: Partial<Record<SecretField, string>> = {};
-    for (const field of SECRET_FIELDS) {
+    const camel: Record<OwnerField, string> = { CASHIER_PASS: 'cashierPass', CASHDESK_ID: 'cashdeskId' };
+    const values: Partial<Record<OwnerField, string>> = {};
+    for (const field of OWNER_FIELDS) {
       const raw = body?.[camel[field]] ?? body?.[field];
       if (raw == null || raw === '') continue;
       if (typeof raw !== 'string' && typeof raw !== 'number') throw new BadRequestException(`${SECRET_LABELS[field]} invalide`);
@@ -233,9 +239,6 @@ export class SuperAdminService implements OnModuleInit {
     }
     if (values.CASHDESK_ID && !/^\d+$/.test(values.CASHDESK_ID)) {
       throw new BadRequestException('L’ID de caisse doit être un nombre');
-    }
-    if (values.API_BASE_URL && !/^https:\/\/[^\s]+$/i.test(values.API_BASE_URL)) {
-      throw new BadRequestException('L’adresse de l’API doit commencer par https://');
     }
     if (!Object.keys(values).length) throw new BadRequestException('Aucun identifiant saisi');
 

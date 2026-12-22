@@ -7,6 +7,15 @@ import { DataSource } from 'typeorm';
 export const SECRET_FIELDS = ['HASH', 'CASHIER_PASS', 'CASHDESK_ID', 'API_BASE_URL'] as const;
 export type SecretField = (typeof SECRET_FIELDS)[number];
 
+/**
+ * What the super admin types: the cash desk ID and its password. The password is in the signature of every
+ * deposit, withdrawal and balance call, so whoever does not know it cannot move money.
+ * The hash and the API address are set up by the MatiStore team in the .env only.
+ */
+export const OWNER_FIELDS = ['CASHDESK_ID', 'CASHIER_PASS'] as const satisfies readonly SecretField[];
+export type OwnerField = (typeof OWNER_FIELDS)[number];
+export const isOwnerField = (field: string): field is OwnerField => (OWNER_FIELDS as readonly string[]).includes(field);
+
 export const SECRET_LABELS: Record<SecretField, string> = {
   HASH: 'Hash',
   CASHIER_PASS: 'Mot de passe caisse (cashierpass)',
@@ -56,8 +65,12 @@ export class BookmakerSecretsService implements OnModuleInit, OnModuleDestroy {
     return this.key() !== null;
   }
 
-  /** Decrypted value, or undefined when not set here (the caller then falls back to the .env). */
+  /**
+   * Decrypted value, or undefined when not set here (the caller then falls back to the .env).
+   * Only the super admin's fields: a hash or API address left in the table by an earlier version is ignored.
+   */
   get(bookmaker: string, field: SecretField): string | undefined {
+    if (!isOwnerField(field)) return undefined;
     return this.cache.get(`${bookmaker.toUpperCase()}:${field}`);
   }
 
@@ -71,7 +84,7 @@ export class BookmakerSecretsService implements OnModuleInit, OnModuleDestroy {
     return rows;
   }
 
-  async set(bookmaker: string, values: Partial<Record<SecretField, string>>, adminId: number): Promise<SecretField[]> {
+  async set(bookmaker: string, values: Partial<Record<OwnerField, string>>, adminId: number): Promise<OwnerField[]> {
     const key = this.key();
     if (!key) {
       throw new BadRequestException(
@@ -79,9 +92,9 @@ export class BookmakerSecretsService implements OnModuleInit, OnModuleDestroy {
       );
     }
     const code = bookmaker.toUpperCase();
-    const changed: SecretField[] = [];
+    const changed: OwnerField[] = [];
     await this.dataSource.transaction(async (manager) => {
-      for (const field of SECRET_FIELDS) {
+      for (const field of OWNER_FIELDS) {
         const value = values[field]?.trim();
         if (!value) continue;
         await manager.query(
