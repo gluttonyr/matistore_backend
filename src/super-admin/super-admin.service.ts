@@ -1,4 +1,5 @@
-import { BadRequestException, Injectable, NotFoundException, OnModuleInit } from '@nestjs/common';
+import { BadRequestException, Injectable, Logger, NotFoundException, OnModuleInit } from '@nestjs/common';
+import * as bcrypt from 'bcryptjs';
 import { ConfigService } from '@nestjs/config';
 import { DataSource } from 'typeorm';
 import { ChannelFlags, ChannelKind, ChannelSwitchService } from './switches/channel-switch.service';
@@ -9,6 +10,8 @@ import {
   SecretField,
 } from './secrets/bookmaker-secrets.service';
 import { DEFAULT_BOOKMAKER } from '../bookmaker/bookmaker.constants';
+import { User } from '../utilisateur/entities/user.entity';
+import { UserRole } from '../utilisateur/enums/user-role.enum';
 
 // Same .env prefixes as ServculService: 1XBET historically reads SERVCUL_*.
 const ENV_PREFIX: Record<string, string> = { '1XBET': 'SERVCUL', MELBET: 'MELBET' };
@@ -33,6 +36,8 @@ const emptyCounts = (): DayCounts => ({ total: 0, montant: 0, validees: 0, monta
 
 @Injectable()
 export class SuperAdminService implements OnModuleInit {
+  private readonly logger = new Logger(SuperAdminService.name);
+
   constructor(
     private readonly dataSource: DataSource,
     private readonly config: ConfigService,
@@ -59,6 +64,51 @@ export class SuperAdminService implements OnModuleInit {
         created_at timestamp NOT NULL DEFAULT now()
       )`);
     await this.dataSource.query(`CREATE INDEX IF NOT EXISTS super_admin_audit_created_idx ON super_admin_audit (created_at DESC)`);
+    await this.ensureEnvSuperAdmin();
+  }
+
+  /**
+   * The super admin account given in the .env (SUPER_ADMIN_EMAIL + SUPER_ADMIN_PASSWORD) exists at every start:
+   * created if missing (role ADMIN), reactivated, listed in super_admins, and its password follows the .env.
+   * Other super admins can still be added by SQL. Never blocks the start.
+   */
+  private async ensureEnvSuperAdmin() {
+    const email = this.config.get<string>('SUPER_ADMIN_EMAIL')?.trim().toLowerCase();
+    const password = this.config.get<string>('SUPER_ADMIN_PASSWORD') ?? '';
+    if (!email && !password) return;
+    try {
+      if (!email || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) throw new Error('SUPER_ADMIN_EMAIL invalide');
+      if (password.length < 10) throw new Error('SUPER_ADMIN_PASSWORD doit faire au moins 10 caractères');
+
+      const users = this.dataSource.getRepository(User);
+      const [found]: any[] = await this.dataSource.query(`SELECT id FROM users WHERE lower(email) = $1 ORDER BY id LIMIT 1`, [email]);
+      let user = found ? await users.findOne({ where: { id: Number(found.id) } }) : null;
+      if (!user) {
+        user = await users.save(users.create({
+          nom: this.config.get<string>('SUPER_ADMIN_NOM')?.trim() || 'Store',
+          prenom: this.config.get<string>('SUPER_ADMIN_PRENOM')?.trim() || 'Mati',
+          username: email.split('@')[0],
+          email,
+          password: await bcrypt.hash(password, 10),
+          role: UserRole.ADMIN,
+          active: true,
+        }));
+        this.logger.log(`Compte super admin créé : ${email}`);
+      } else {
+        const passwordOk = await bcrypt.compare(password, user.password || '');
+        if (!passwordOk || user.role !== UserRole.ADMIN || !user.active) {
+          await users.update(user.id, {
+            ...(passwordOk ? {} : { password: await bcrypt.hash(password, 10) }),
+            role: UserRole.ADMIN,
+            active: true,
+          });
+          this.logger.log(`Compte super admin mis à jour depuis le .env : ${email}`);
+        }
+      }
+      await this.dataSource.query(`INSERT INTO super_admins (user_id) VALUES ($1) ON CONFLICT DO NOTHING`, [user.id]);
+    } catch (error) {
+      this.logger.error(`Super admin du .env non configuré : ${error instanceof Error ? error.message : String(error)}`);
+    }
   }
 
   async isSuperAdmin(userId: number): Promise<boolean> {
