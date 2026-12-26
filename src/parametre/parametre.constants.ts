@@ -6,6 +6,6 @@ export const PARAMETRE_CODES = {
   DEPOTS_FERMES: 'DEPOTS_FERMES',
   // 1 = withdrawals closed for every client.
   RETRAITS_FERMES: 'RETRAITS_FERMES',
-  // 1 = Christmas theme shown in the app, 0 = hidden.
+  // Festive theme of the app: 1 = Christmas, 2 = New Year, 0 = none.
   THEME_NOEL: 'THEME_NOEL',
 };

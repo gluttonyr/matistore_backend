@@ -50,6 +50,8 @@ import { CouponModule } from './coupon/coupon.module';
 import { SuperAdminModule } from './super-admin/super-admin.module';
 import { Coupon } from './coupon/coupon.entity';
 import { ReferralProfile, ReferralRound, ReferralSettings, ReferralWinner } from './referral/entities/referral.entities';
+import { WheelModule } from './wheel/wheel.module';
+import { WheelSettings, WheelSpin } from './wheel/entities/wheel.entities';
 
 @Module({
   imports: [
@@ -92,6 +94,8 @@ import { ReferralProfile, ReferralRound, ReferralSettings, ReferralWinner } from
       ReferralRound,
       ReferralWinner,
       Coupon,
+      WheelSettings,
+      WheelSpin,
     ],
 
     synchronize: config.get('NODE_ENV') !== 'production',
@@ -124,6 +128,7 @@ import { ReferralProfile, ReferralRound, ReferralSettings, ReferralWinner } from
     ReferralModule,
     CouponModule,
     SuperAdminModule,
+    WheelModule,
   ],
   controllers: [AppController],
   providers: [AppService],

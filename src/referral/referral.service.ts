@@ -606,7 +606,7 @@ export class ReferralService implements OnModuleInit, OnModuleDestroy {
   // ───────────────────────── Notifications ─────────────────────────
 
   /** Message in the user's deposit / withdrawal chat (it sends the push) + in-app notification. */
-  private async notifyUser(userId: number, title: string, body: string, senderAdminId?: number) {
+  async notifyUser(userId: number, title: string, body: string, senderAdminId?: number) {
     try {
       await this.appNotificationService.createForUser(userId, title, body);
     } catch (error) {
