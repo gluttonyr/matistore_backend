@@ -8,11 +8,15 @@ import {
   Body,
   Query,
   UseGuards,
+  UsePipes,
+  ValidationPipe,
 } from '@nestjs/common';
 import { BookmakerService } from '../bookmaker/bookmaker.service';
 import { AuthGuard } from '@nestjs/passport';
+import { AdminGuard } from '../auth/admin.guard';
 import { ApiResponse } from '../common/api-response.interface';
 import { ServculService } from './servcul.service';
+import { AdminPlayerDepositDto } from './dto/admin-player-deposit.dto';
 
 @Controller('servcul')
 export class ServculController {
@@ -33,21 +37,27 @@ export class ServculController {
     return { data, message: 'Joueur récupéré', status: 200 };
   }
 
-  // @Post('test/deposit')
-  // async testDeposit(@Body() body: unknown): Promise<ApiResponse> {
-  //   const payload = this.asBody(body);
-  //   const userId = this.parsePlayerId(payload.userId);
-  //   const amount = typeof payload.amount === 'number' ? payload.amount : Number(payload.amount);
-  //   if (!Number.isFinite(amount) || amount <= 0 || amount > 1_000_000_000_000) {
-  //     throw new BadRequestException('amount doit être un nombre positif inférieur ou égal à 1000000000000');
-  //   }
+  @Post('admin/deposit')
+  @UseGuards(AuthGuard('jwt'), AdminGuard)
+  @UsePipes(new ValidationPipe({ transform: true, whitelist: true }))
+  async adminDeposit(@Body() body: AdminPlayerDepositDto): Promise<ApiResponse> {
+    const playerId = Number(body.accountId);
+    if (!Number.isSafeInteger(playerId) || playerId <= 0) {
+      throw new BadRequestException('Identifiant du compte invalide.');
+    }
+    const bookmaker = await this.bookmakerService.requireActive(body.bookmaker);
+    const player = await this.servculService.findPlayer(playerId, bookmaker.code);
+    if (!player || player.userId !== playerId) {
+      throw new BadRequestException(`Identifiant ${bookmaker.nom} introuvable.`);
+    }
 
-  //   const data = await this.servculService.addPlayerDeposit(userId, {
-  //     lng: 'ru',
-  //     summa: amount,
-  //   });
-  //   return { data, message: 'Dépôt Servcul exécuté', status: 200 };
-  // }
+    const data = await this.servculService.addPlayerDeposit(
+      playerId,
+      { lng: 'ru', summa: body.amount },
+      bookmaker.code,
+    );
+    return { data, message: 'Dépôt Servcul exécuté', status: 200 };
+  }
 
   // @Post('test/withdrawal')
   // async testWithdrawal(@Body() body: unknown): Promise<ApiResponse> {

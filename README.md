@@ -61,46 +61,28 @@ $ npm run test:cov
 
 The app's first deposit and withdrawal step lists the `bookmakers` table (`GET /bookmakers`): name, logo (`uploads/bookmakers`), site, app links and `active`. An inactive bookmaker is shown greyed out ("Bientôt disponible") and refused by the server. Each transaction stores its `bookmaker`; apps without the choice send none and get 1XBET.
 
-Each bookmaker calls the same cash-desk API with its own keys:
+Each bookmaker calls the same cash-desk API with its own credentials. Cashier password and cashdesk ID are loaded from encrypted `bookmaker_secrets` first (managed in the super-admin panel), then fall back to the matching `.env` variables. The local/server environment also needs `SECRETS_ENCRYPTION_KEY` to decrypt database-stored credentials.
 
 | Bookmaker | Variables |
 |---|---|
-| 1XBET | `SERVCUL_HASH`, `SERVCUL_CASHIER_PASS`, `SERVCUL_CASHDESK_ID`, `SERVCUL_API_BASE_URL` (optional) |
-| MELBET | `MELBET_HASH`, `MELBET_CASHIER_PASS`, `MELBET_CASHDESK_ID`, `MELBET_API_BASE_URL` (required) |
+| 1XBET | `SERVCUL_HASH`, `SERVCUL_API_BASE_URL` (optional; default API URL), `SERVCUL_CASHIER_PASS`, `SERVCUL_CASHDESK_ID` (fallbacks) |
+| MELBET | `MELBET_HASH`, `MELBET_API_BASE_URL` (required), `MELBET_CASHIER_PASS`, `MELBET_CASHDESK_ID` (fallbacks) |
 
 To switch MELBET on: fill the four `MELBET_*` variables, redeploy, then `UPDATE bookmakers SET active = true WHERE code = 'MELBET';`. No app update is needed. First deployment of this feature: run `migrations/20261120-bookmakers.sql` before deploying.
 
-## Temporary public Servcul test routes
+## Crédit Servcul réservé aux administrateurs
 
-These unauthenticated routes call the live Servcul API directly. They can credit a real player account or execute a real payout. Use only for the requested Postman test, then remove them before pushing or deploying the backend.
+`POST /servcul/admin/deposit` credits a real bookmaker account. It requires an active admin's JWT; first sign in through `POST /auth/login` with the admin's email and password, then send the returned access token as `Authorization: Bearer <token>`. Do not put login credentials in the deposit request.
 
-Replace `{{baseUrl}}` with the backend URL. Send `Content-Type: application/json`.
-
-### Test a player deposit
-
-`POST {{baseUrl}}/servcul/test/deposit`
+The route checks the admin role against the database, requires an active bookmaker, verifies that the player ID exists on that bookmaker, and validates the integer amount before crediting. A successful call is a real credit and should not be repeated unless the bookmaker balance has been checked.
 
 ```json
 {
-  "userId": 1829816113,
-  "amount": 1000
+  "bookmaker": "1XBET",
+  "accountId": "1925248429",
+  "amount": 1500
 }
 ```
-
-### Test a player withdrawal
-
-Servcul requires the player's withdrawal code, not a requested amount. Its response contains the payout amount.
-
-`POST {{baseUrl}}/servcul/test/withdrawal`
-
-```json
-{
-  "userId": 1829816113,
-  "code": "PLAYER_WITHDRAWAL_CODE"
-}
-```
-
-Inspect the backend logs for `servcul.deposit.add.*` or `servcul.deposit.payout.*` to see Servcul's HTTP status and sanitized response body.
 
 ## Referral tournament (`src/referral`)
 
