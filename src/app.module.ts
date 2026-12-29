@@ -51,7 +51,7 @@ import { SuperAdminModule } from './super-admin/super-admin.module';
 import { Coupon } from './coupon/coupon.entity';
 import { ReferralProfile, ReferralRound, ReferralSettings, ReferralWinner } from './referral/entities/referral.entities';
 import { WheelModule } from './wheel/wheel.module';
-import { WheelSettings, WheelSpin } from './wheel/entities/wheel.entities';
+import { WheelPrizeClaim, WheelPrivilegedUser, WheelSettings, WheelSpin } from './wheel/entities/wheel.entities';
 
 @Module({
   imports: [
@@ -96,6 +96,8 @@ import { WheelSettings, WheelSpin } from './wheel/entities/wheel.entities';
       Coupon,
       WheelSettings,
       WheelSpin,
+      WheelPrivilegedUser,
+      WheelPrizeClaim,
     ],
 
     synchronize: config.get('NODE_ENV') !== 'production',

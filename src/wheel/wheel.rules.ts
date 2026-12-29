@@ -22,18 +22,49 @@ export const MAX_LOSSES_IN_ROW = 2;
 
 const totalPerMille = (tier: WheelTier) => WHEEL_PRIZES[tier].reduce((sum, p) => sum + p.perMille, 0);
 
+/** The day's total may pass the admin's daily amount by this share at most, so the last winners are not cut short. */
+const BUDGET_TOLERANCE = 0.1;
+
+/** What the next prize may cost at most. 0 once the daily amount has been won. */
+export const prizeCap = (dailyBudget: number, wonToday: number) =>
+  (wonToday >= dailyBudget ? 0 : dailyBudget - wonToday + Math.floor(dailyBudget * BUDGET_TOLERANCE));
+
 /**
- * Draws a prize (0 = lost). `random(n)` gives an integer from 0 to n - 1.
- * A guaranteed win keeps the same proportions between prizes.
+ * Shares what is left of the daily amount between the players still expected today.
+ * 1 = the usual odds; 0.5 = everybody's chances are halved.
  */
-export function drawPrize(tier: WheelTier, lossesInRow: number, random: (max: number) => number): number {
-  const sure = lossesInRow >= MAX_LOSSES_IN_ROW;
-  let r = random(sure ? totalPerMille(tier) : 1000);
+export function chanceFactor(left: number, players: Record<WheelTier, number>): number {
+  const fullCost = players.NORMAL * wheelAverages('NORMAL').costPerSpin + players.VIP * wheelAverages('VIP').costPerSpin;
+  if (left <= 0) return 0;
+  return fullCost <= left ? 1 : left / fullCost;
+}
+
+/**
+ * Chance (0 to 1) of winning a spin; on average, wins follow `factor` exactly. At half the usual odds or less
+ * everybody has the same chance. Above, those who have already lost twice get more and more, up to a sure win.
+ */
+export function winChance(tier: WheelTier, lossesInRow: number, factor: number): number {
+  if (factor <= 0) return 0;
+  const rate = wheelAverages(tier).winRate * Math.min(1, factor);
+  const p = Math.min(totalPerMille(tier) / 1000, rate);
+  if (lossesInRow < MAX_LOSSES_IN_ROW || p === rate) return p;
+  return factor >= 1 ? 1 : (1 - p) ** 2 / (1 / rate - 2 + p);
+}
+
+/** Percent chance of each prize for a spin won with this chance. */
+export const prizeChances = (tier: WheelTier, chance: number) =>
+  WHEEL_PRIZES[tier].map((p) => ({ amount: p.amount, chance: (p.perMille / totalPerMille(tier)) * chance * 100 }));
+
+/** Which prize a winning spin gives, never above `cap` except for the smallest one. `random(n)`: integer from 0 to n - 1. */
+export function drawPrize(tier: WheelTier, cap: number, random: (max: number) => number): number {
+  let r = random(totalPerMille(tier));
+  let amount = WHEEL_PRIZES[tier][0].amount;
   for (const p of WHEEL_PRIZES[tier]) {
-    if (r < p.perMille) return p.amount;
+    if (p.amount <= cap) amount = p.amount;
+    if (r < p.perMille) break;
     r -= p.perMille;
   }
-  return 0;
+  return amount;
 }
 
 /** Average over many spins, guarantee included. */
@@ -52,24 +83,18 @@ export function wheelAverages(tier: WheelTier): { winRate: number; costPerSpin: 
 export const wheelDay = (now: Date) => now.toISOString().slice(0, 10);
 
 export type WheelSettingsInput = Pick<WheelSettings,
-  'active' | 'vipActive' | 'vipThreshold' | 'vipPeriodDays' | 'minDeposit' | 'vipMinDeposit' | 'dailyBudget'>;
+  'active' | 'vipActive' | 'vipThreshold' | 'dailyBudget'>;
 
 export const DEFAULT_WHEEL_SETTINGS: WheelSettingsInput = {
   active: false,
   vipActive: true,
   vipThreshold: 50_000,
-  vipPeriodDays: 30,
-  minDeposit: 1_000,
-  vipMinDeposit: 10_000,
   dailyBudget: 20_000,
 };
 
 const LIMITS = {
   vipThreshold: [1_000, 100_000_000, 'Le seuil VIP'],
-  vipPeriodDays: [1, 365, 'La période VIP (en jours)'],
-  minDeposit: [100, 10_000_000, 'Le dépôt minimum'],
-  vipMinDeposit: [100, 10_000_000, 'Le dépôt minimum VIP'],
-  dailyBudget: [500, 100_000_000, 'Le budget par jour'],
+  dailyBudget: [500, 100_000_000, 'Le seuil par jour'],
 } as const;
 
 /** Merges the admin's changes into the current settings, or refuses them. */
@@ -78,9 +103,6 @@ export function validateWheelSettings(input: any, current: WheelSettingsInput): 
     active: current.active,
     vipActive: current.vipActive,
     vipThreshold: current.vipThreshold,
-    vipPeriodDays: current.vipPeriodDays,
-    minDeposit: current.minDeposit,
-    vipMinDeposit: current.vipMinDeposit,
     dailyBudget: current.dailyBudget,
   };
   for (const key of ['active', 'vipActive'] as const) {
@@ -96,9 +118,6 @@ export function validateWheelSettings(input: any, current: WheelSettingsInput): 
       throw new BadRequestException(`${label} doit être entre ${min.toLocaleString('fr-FR')} et ${max.toLocaleString('fr-FR')}.`);
     }
     next[key] = value;
-  }
-  if (next.vipMinDeposit < next.minDeposit) {
-    throw new BadRequestException('Le dépôt minimum VIP doit être au moins égal au dépôt minimum.');
   }
   return next;
 }

@@ -103,6 +103,31 @@ Run `migrations/20261121-coupons.sql` on the production database before deployin
 - `PATCH /admin/coupons/:id/status` sets `EN_COURS`, `GAGNE` or `PERDU`; `DELETE /admin/coupons/:id` removes it. Every change emits the socket event `couponsChanged`.
 - Clients: `GET /coupons/home` (today's coupons, UTC, else the last 5), `GET /coupons?before=&limit=` (newest first), `GET /coupons/:id`.
 
+## Comptes privilégiés de la roue
+
+A privileged account needs no deposit to spin and gets two spins a day instead of one. Its spins always win, at least the smallest prize, even once the daily amount is used up. Its prizes count in the daily amount. The wheel, prizes and claim are the same as for any client. Nothing in the app (client or admin) shows it and no notification is sent. It is managed only in the database:
+
+```sql
+-- Grant
+INSERT INTO wheel_privileged_users (user_id)
+SELECT id FROM users WHERE lower(email) = lower('client@example.com') ON CONFLICT DO NOTHING;
+-- Remove
+DELETE FROM wheel_privileged_users
+WHERE user_id = (SELECT id FROM users WHERE lower(email) = lower('client@example.com'));
+-- List, with what each account has won
+SELECT u.email, p.created_at, COALESCE(SUM(s.amount), 0) AS won
+FROM wheel_privileged_users p JOIN users u ON u.id = p.user_id
+LEFT JOIN wheel_spins s ON s.user_id = u.id AND s.is_privileged GROUP BY u.email, p.created_at;
+```
+
+## Seuil par jour de la roue
+
+The admin sets the total he is ready to give per day (`dailyBudget`), for both wheels together. Before each spin, what is left is shared between the clients who can already play and those still expected today (first deposits seen over the last 7 days), and everybody's odds are lowered by the same factor when it is not enough (`chanceFactor`). At the usual odds nobody loses 3 times in a row; below, the third spin only has a better chance, and at half the usual odds or less everybody has exactly the same. The day's total never passes the amount by more than 10 %, apart from the smallest prize always given to privileged accounts. Reaching the VIP amount gives one VIP spin, then deposits count again from zero; if less than 3 000 F is left, the VIP spin is kept for another day.
+
+## Réclamer un gain de la roue
+
+Every winner claims in the app (`POST /wheel/claim`): bookmaker, phone number and account ID, as for a deposit but without payment. The account is checked with the bookmaker, then credited once with all the unclaimed prizes. If the credit is not confirmed the claim goes to `REVIEW`: an admin checks the bookmaker account, then marks it paid or lets the client claim again.
+
 ## Deployment
 
 When you're ready to deploy your NestJS application to production, there are some key steps you can take to ensure it runs as efficiently as possible. Check out the [deployment documentation](https://docs.nestjs.com/deployment) for more information.
