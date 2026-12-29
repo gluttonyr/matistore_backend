@@ -21,7 +21,7 @@ const DEFAULT_OPERATEURS: OperateurSeed[] = [
     // Anciens marchands : 1094127 (MATI STORE, jusqu'au 29/12/2026), 1311072 (DJOMBO STORE, novembre 2026).
     notification_name: 'MATI STORE',
     // Le code secret n'est jamais dans le code : le réseau le demande au client après l'appel.
-    formatUssd: '*145*5*{montant}*1545098*2#',
+    formatUssd: '*145*5*{montant}*1545098#',
     notificationPackageAdmin: '',
     // SMS sender shown on the admin phone; Mati-Pay only keeps SMS from these senders.
     notificationTitleAdmin: 'Mixx Togo',
