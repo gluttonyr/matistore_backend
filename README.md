@@ -105,7 +105,7 @@ Run `migrations/20261121-coupons.sql` on the production database before deployin
 
 ## Comptes privilégiés de la roue
 
-A privileged account needs no deposit to spin and gets two spins a day instead of one. Its spins always win, at least the smallest prize, even once the daily amount is used up. Its prizes count in the daily amount. The wheel, prizes and claim are the same as for any client. Nothing in the app (client or admin) shows it and no notification is sent. It is managed only in the database:
+A privileged account needs no deposit for its daily spin. This spin always wins, at least the smallest prize, even once the daily amount is used up. Its prizes count in the daily amount. The wheel, prizes and claim are the same as for any client. Nothing in the app (client or admin) shows it and no notification is sent. It is managed only in the database:
 
 ```sql
 -- Grant

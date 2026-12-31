@@ -14,7 +14,7 @@ import { DEFAULT_WHEEL_SETTINGS, MAX_LOSSES_IN_ROW, WHEEL_PRIZES, chanceFactor, 
 const DAY_MS = 86_400_000;
 /** Any fixed number: spins are drawn one at a time, so the daily budget and the one-spin rules hold. */
 const SPIN_LOCK = 20270101;
-const PRIVILEGED_SPINS_PER_DAY = 2;
+const PRIVILEGED_SPINS_PER_DAY = 1;
 /** Past days used to guess how many clients will still play today. */
 const FORECAST_DAYS = 7;
 /** Keeps the first deposits of the morning from being read as an exceptional day. */

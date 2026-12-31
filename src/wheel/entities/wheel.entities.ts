@@ -4,7 +4,7 @@ import { User } from '../../utilisateur/entities/user.entity';
 export type WheelTier = 'NORMAL' | 'VIP';
 export type WheelPrizeClaimStatus = 'PROCESSING' | 'PAID' | 'REVIEW' | 'CANCELED';
 
-/** Accounts with two daily spins and no deposit needed, which always win. Filled only by SQL, never shown in the app. */
+/** Accounts whose daily spin needs no deposit and always wins. Filled only by SQL, never shown in the app. */
 @Entity('wheel_privileged_users')
 export class WheelPrivilegedUser {
   @PrimaryColumn({ name: 'user_id', type: 'int' }) userId!: number;
